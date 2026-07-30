@@ -1,10 +1,19 @@
 const jsonURL = 'https://raw.githubusercontent.com/icon11-community/Folder-Ico/main/Folder11.json';
+        const categoriesURL = 'https://raw.githubusercontent.com/icon11-community/Folder-Ico/main/metadata/categories.json';
         let iconsCache = [];
+        let categoriesCache = [];
+        let categoryById = new Map();
+        let visibleCategoryDefinitions = [];
+        let categoryCountsCache = {};
+        let expandedCategoryPath = [];
+        let searchIndexCache = new Map();
+        let searchScoreCache = new Map();
         let currentPage = 0;
         const iconsPerPage = 48;
         let currentSortOption = 'sort';
         let currentSearchTerm = '';
-        let currentAuthorFilter = ''; 
+        let currentAuthorFilter = '';
+        let currentCategoryFilter = '';
 
         let dialogIconsCache = [];
         let dialogCurrentPage = 0;
@@ -12,6 +21,35 @@ const jsonURL = 'https://raw.githubusercontent.com/icon11-community/Folder-Ico/m
 
         let currentActiveAuthor = '';
         let currentExpandedCard = null;
+
+        const searchAliasGroups = [
+            ['js', 'javascript'],
+            ['ts', 'typescript'],
+            ['py', 'python'],
+            ['cs', 'csharp', 'c#', 'dotnet', '.net'],
+            ['cpp', 'c++', 'cplusplus'],
+            ['golang', 'go'],
+            ['vscode', 'vs code', 'visual studio code', 'vsc'],
+            ['vs', 'visual studio'],
+            ['ps', 'photoshop', 'power shell', 'powershell'],
+            ['ae', 'after effects', 'after effect'],
+            ['pr', 'premiere pro', 'adobe premiere'],
+            ['ai', 'artificial intelligence', 'adobe illustrator', 'illustrator'],
+            ['db', 'database'],
+            ['os', 'operating system'],
+            ['dev', 'development', 'developer'],
+            ['ml', 'machine learning'],
+            ['llm', 'large language model'],
+            ['yt', 'youtube'],
+            ['ig', 'instagram'],
+            ['fb', 'facebook'],
+            ['wa', 'whatsapp'],
+            ['gh', 'github'],
+            ['gdrive', 'google drive'],
+            ['onedrive', 'one drive'],
+            ['ms', 'microsoft']
+        ];
+        const searchAliasMap = buildSearchAliasMap(searchAliasGroups);
 
         function debounce(func, delay) {
             let timeout;
@@ -40,9 +78,14 @@ const jsonURL = 'https://raw.githubusercontent.com/icon11-community/Folder-Ico/m
         /* --- MENAMPILKAN AUTHOR DI DALAM ACCORDION --- */
         function populateSidebar() {
             const authorsContent = document.getElementById('authors-content');
+            const categoriesContent = document.getElementById('categories-content');
             authorsContent.innerHTML = '';
+            categoriesContent.innerHTML = '';
             
-            document.getElementById('btn-all-icons').classList.add('active');
+            document.getElementById('btn-all-icons').classList.toggle(
+                'active',
+                !currentAuthorFilter && !currentCategoryFilter
+            );
 
             // Count author contribution by current icon + its history.
             // Jadi jika icon dulu dibuat Author A, lalu diupdate Author B,
@@ -68,17 +111,376 @@ const jsonURL = 'https://raw.githubusercontent.com/icon11-community/Folder-Ico/m
                 item.onclick = () => selectSidebarAuthor(author, item);
                 authorsContent.appendChild(item);
             });
+
+            const categoryCounts = {};
+            iconsCache
+                .filter(icon => !icon.is_history)
+                .forEach(icon => {
+                    getIconCategories(icon).forEach(categoryId => {
+                        categoryCounts[categoryId] = (categoryCounts[categoryId] || 0) + 1;
+                    });
+                });
+
+            categoryCountsCache = categoryCounts;
+            visibleCategoryDefinitions = getVisibleCategoryDefinitions(categoryCounts);
+            renderCategorySidebar();
+        }
+
+        function renderCategorySidebar() {
+            const categoriesContent = document.getElementById('categories-content');
+            categoriesContent.innerHTML = '';
+
+            const visibleIds = new Set(
+                visibleCategoryDefinitions
+                    .filter(category => !category.parent || expandedCategoryPath.includes(category.parent))
+                    .map(category => category.id)
+            );
+
+            visibleCategoryDefinitions
+                .filter(category => visibleIds.has(category.id))
+                .forEach(category => {
+                const item = document.createElement('div');
+                const depth = getCategoryDepth(category.id);
+                const hasChildren = visibleCategoryDefinitions.some(candidate => candidate.parent === category.id);
+                const isExpanded = expandedCategoryPath.includes(category.id);
+
+                item.className = [
+                    'sidebar-item',
+                    'category-item',
+                    hasChildren ? 'category-parent' : '',
+                    isExpanded ? 'expanded' : '',
+                    currentCategoryFilter === category.id ? 'active' : ''
+                ].filter(Boolean).join(' ');
+                item.dataset.categoryId = category.id;
+                item.dataset.categoryDepth = depth;
+                item.style.setProperty('--category-indent', `${depth * 12}px`);
+                item.title = getCategoryPathLabel(category.id);
+
+                const label = document.createElement('span');
+                label.className = 'sidebar-item-text';
+                label.textContent = category.name || formatCategoryName(category.id);
+
+                const itemMeta = document.createElement('span');
+                itemMeta.className = 'category-item-meta';
+
+                if (hasChildren) {
+                    const indicator = document.createElement('span');
+                    indicator.className = 'category-expand-indicator';
+                    indicator.textContent = '›';
+                    indicator.setAttribute('aria-hidden', 'true');
+                    itemMeta.appendChild(indicator);
+                }
+
+                const badge = document.createElement('span');
+                badge.className = 'sidebar-badge';
+                badge.textContent = categoryCountsCache[category.id] || 0;
+
+                itemMeta.appendChild(badge);
+                item.append(label, itemMeta);
+                item.onclick = () => selectSidebarCategory(category.id);
+                categoriesContent.appendChild(item);
+            });
         }
 
         /* --- FUNGSI KLIK PADA ITEM SIDEBAR --- */
         function selectSidebarAuthor(author, element) {
             currentAuthorFilter = author;
+            currentCategoryFilter = '';
+            expandedCategoryPath = [];
             
             document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
             element.classList.add('active');
+            renderCategorySidebar();
             
             filterIcons(currentSearchTerm);
             window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function selectSidebarCategory(categoryId) {
+            currentCategoryFilter = categoryId;
+            currentAuthorFilter = '';
+
+            const hasChildren = visibleCategoryDefinitions.some(
+                category => category.parent === categoryId
+            );
+            const isExpanded = expandedCategoryPath.includes(categoryId);
+            const ancestry = getCategoryAncestry(categoryId);
+
+            // Klik pertama membuka anak langsung. Klik lagi pada kategori yang
+            // sama menutup seluruh level setelahnya, tetapi filter grid tetap.
+            expandedCategoryPath = hasChildren && isExpanded
+                ? ancestry.slice(0, -1)
+                : ancestry;
+
+            document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
+            renderCategorySidebar();
+
+            filterIcons(currentSearchTerm);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function getCategoryAncestry(categoryId) {
+            const ancestry = [];
+            let current = categoryById.get(categoryId);
+            const visited = new Set();
+            while (current && !visited.has(current.id)) {
+                visited.add(current.id);
+                ancestry.unshift(current.id);
+                current = current.parent ? categoryById.get(current.parent) : null;
+            }
+            return ancestry;
+        }
+
+        function getIconCategories(icon) {
+            const values = Array.isArray(icon?.categories)
+                ? icon.categories
+                : (icon?.category ? [icon.category] : []);
+            return [...new Set(values.filter(Boolean))];
+        }
+
+        function iconBelongsToCategory(icon, categoryId) {
+            return !categoryId || getIconCategories(icon).includes(categoryId);
+        }
+
+        function formatCategoryName(categoryId) {
+            return String(categoryId || '')
+                .split('.')
+                .pop()
+                .replace(/[-_]/g, ' ')
+                .replace(/\b\w/g, char => char.toUpperCase());
+        }
+
+        function getCategoryDepth(categoryId) {
+            let depth = 0;
+            let current = categoryById.get(categoryId);
+            const visited = new Set();
+            while (current?.parent && !visited.has(current.id)) {
+                visited.add(current.id);
+                depth += 1;
+                current = categoryById.get(current.parent);
+            }
+            return depth;
+        }
+
+        function getCategoryPathLabel(categoryId) {
+            const labels = [];
+            let current = categoryById.get(categoryId);
+            const visited = new Set();
+            while (current && !visited.has(current.id)) {
+                visited.add(current.id);
+                labels.unshift(current.name || formatCategoryName(current.id));
+                current = current.parent ? categoryById.get(current.parent) : null;
+            }
+            return labels.length ? labels.join(' › ') : formatCategoryName(categoryId);
+        }
+
+        function getVisibleCategoryDefinitions(categoryCounts) {
+            const known = categoriesCache
+                .filter(category => category?.id && categoryCounts[category.id] > 0);
+            const knownIds = new Set(known.map(category => category.id));
+            const unknown = Object.keys(categoryCounts)
+                .filter(categoryId => !knownIds.has(categoryId))
+                .sort((a, b) => a.localeCompare(b))
+                .map(categoryId => ({
+                    id: categoryId,
+                    name: formatCategoryName(categoryId),
+                    parent: null
+                }));
+            return orderCategoriesAsTree([...known, ...unknown]);
+        }
+
+        function normalizeSearchValue(value) {
+            return String(value ?? '')
+                .normalize('NFKD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[_./\\-]+/g, ' ')
+                .replace(/[^\p{L}\p{N}+#]+/gu, ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+        }
+
+        function buildSearchAliasMap(groups) {
+            const aliasMap = new Map();
+            groups.forEach(group => {
+                const normalizedGroup = [...new Set(group.map(normalizeSearchValue).filter(Boolean))];
+                normalizedGroup.forEach(alias => {
+                    const existing = aliasMap.get(alias) || [];
+                    aliasMap.set(alias, [...new Set([...existing, ...normalizedGroup])]);
+                });
+            });
+            return aliasMap;
+        }
+
+        function getSearchAcronyms(value) {
+            const words = normalizeSearchValue(value)
+                .split(' ')
+                .filter(word => word && !['and', 'the', 'of', 'for', 'with'].includes(word));
+            if (!words.length) return [];
+
+            const results = new Set();
+            if (words.length > 1) results.add(words.map(word => word[0]).join(''));
+            results.add(words.join(''));
+            return [...results].filter(result => result.length > 1);
+        }
+
+        function buildSearchIndex() {
+            searchIndexCache = new Map();
+            iconsCache
+                .filter(icon => !icon.is_history)
+                .forEach(icon => {
+                    const categoryIds = getIconCategories(icon);
+                    const categoryDetails = categoryIds
+                        .map(categoryId => categoryById.get(categoryId))
+                        .filter(Boolean);
+                    const authorNames = getIconAuthors(icon).map(author => author.name);
+                    const formattedName = formatIconName(icon.name);
+                    const categoryNames = categoryDetails.map(category => category.name);
+                    const categoryDescriptions = categoryDetails.map(category => category.description);
+                    const categoryPaths = categoryIds.map(getCategoryPathLabel);
+                    const acronyms = [
+                        ...getSearchAcronyms(formattedName),
+                        ...categoryNames.flatMap(getSearchAcronyms)
+                    ];
+
+                    searchIndexCache.set(icon, [
+                        { text: normalizeSearchValue(formattedName), weight: 120 },
+                        { text: normalizeSearchValue(icon.name), weight: 115 },
+                        { text: normalizeSearchValue((icon.tags || []).join(' ')), weight: 95 },
+                        { text: normalizeSearchValue(categoryNames.join(' ')), weight: 80 },
+                        { text: normalizeSearchValue(categoryIds.join(' ')), weight: 75 },
+                        { text: normalizeSearchValue(categoryPaths.join(' ')), weight: 70 },
+                        { text: normalizeSearchValue(categoryDescriptions.join(' ')), weight: 55 },
+                        { text: normalizeSearchValue(authorNames.join(' ')), weight: 50 },
+                        { text: normalizeSearchValue(acronyms.join(' ')), weight: 105 }
+                    ].filter(field => field.text));
+                });
+        }
+
+        function parseSearchQuery(query) {
+            const parts = String(query || '').match(/-?"[^"]+"|-?\S+/g) || [];
+            return parts
+                .map(part => {
+                    const excluded = part.startsWith('-');
+                    const raw = excluded ? part.slice(1) : part;
+                    const quoted = raw.startsWith('"') && raw.endsWith('"');
+                    const value = normalizeSearchValue(quoted ? raw.slice(1, -1) : raw);
+                    return { value, excluded, quoted };
+                })
+                .filter(part => part.value);
+        }
+
+        function expandSearchTerm(term) {
+            const aliases = searchAliasMap.get(term.value) || [];
+            return [...new Set([term.value, ...aliases])];
+        }
+
+        function levenshteinDistance(left, right) {
+            if (left === right) return 0;
+            if (!left.length) return right.length;
+            if (!right.length) return left.length;
+
+            let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+            for (let leftIndex = 1; leftIndex <= left.length; leftIndex++) {
+                const current = [leftIndex];
+                for (let rightIndex = 1; rightIndex <= right.length; rightIndex++) {
+                    const substitutionCost = left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1;
+                    current[rightIndex] = Math.min(
+                        current[rightIndex - 1] + 1,
+                        previous[rightIndex] + 1,
+                        previous[rightIndex - 1] + substitutionCost
+                    );
+                }
+                previous = current;
+            }
+            return previous[right.length];
+        }
+
+        function scoreSearchVariant(field, variant, allowFuzzy = true) {
+            const words = field.text.split(' ');
+            if (field.text === variant) return field.weight + 80;
+            if (words.includes(variant)) return field.weight + 60;
+            if (field.text.includes(variant)) return field.weight + 35;
+            if (variant.length >= 2 && words.some(word => word.startsWith(variant))) {
+                return field.weight + 20;
+            }
+
+            if (allowFuzzy && variant.length >= 4 && !variant.includes(' ')) {
+                const maxDistance = variant.length >= 8 ? 2 : 1;
+                const fuzzyMatch = words.some(word =>
+                    Math.abs(word.length - variant.length) <= maxDistance &&
+                    levenshteinDistance(word, variant) <= maxDistance
+                );
+                if (fuzzyMatch) return Math.max(10, field.weight - 20);
+            }
+            return 0;
+        }
+
+        function scoreIconSearch(icon, parsedQuery) {
+            if (!parsedQuery.length) return 0;
+            const fields = searchIndexCache.get(icon) || [];
+            let totalScore = 0;
+
+            for (const term of parsedQuery) {
+                const variants = expandSearchTerm(term);
+                let bestScore = 0;
+                fields.forEach(field => {
+                    variants.forEach(variant => {
+                        bestScore = Math.max(
+                            bestScore,
+                            scoreSearchVariant(field, variant, !term.excluded)
+                        );
+                    });
+                });
+
+                if (term.excluded) {
+                    if (bestScore > 0) return -1;
+                    continue;
+                }
+                if (bestScore === 0) return -1;
+                totalScore += bestScore;
+            }
+            return totalScore;
+        }
+
+        function orderCategoriesAsTree(categories) {
+            const categoryIds = new Set(categories.map(category => category.id));
+            const childrenByParent = new Map();
+            const sourceOrder = new Map(
+                categories.map((category, index) => [category.id, index])
+            );
+
+            categories.forEach(category => {
+                const parentId = category.parent && categoryIds.has(category.parent)
+                    ? category.parent
+                    : null;
+                if (!childrenByParent.has(parentId)) {
+                    childrenByParent.set(parentId, []);
+                }
+                childrenByParent.get(parentId).push(category);
+            });
+
+            childrenByParent.forEach(children => {
+                children.sort(
+                    (a, b) => sourceOrder.get(a.id) - sourceOrder.get(b.id)
+                );
+            });
+
+            const ordered = [];
+            const visited = new Set();
+            const appendBranch = category => {
+                if (!category || visited.has(category.id)) return;
+                visited.add(category.id);
+                ordered.push(category);
+                (childrenByParent.get(category.id) || []).forEach(appendBranch);
+            };
+
+            (childrenByParent.get(null) || []).forEach(appendBranch);
+
+            // Safety for malformed taxonomy cycles/orphans: keep them visible,
+            // but never duplicate a category.
+            categories.forEach(appendBranch);
+            return ordered;
         }
 
 
@@ -469,9 +871,24 @@ const jsonURL = 'https://raw.githubusercontent.com/icon11-community/Folder-Ico/m
         async function fetchIcons() {
             displaySkeletons(6, document.getElementById('icons-container'));
             try {
-                const response = await fetch(jsonURL);
+                const [response, categoriesResponse] = await Promise.all([
+                    fetch(jsonURL),
+                    fetch(categoriesURL).catch(() => null)
+                ]);
+                if (!response.ok) throw new Error(`Icon catalog request failed: ${response.status}`);
                 const data = await response.json();
                 iconsCache = data.icons;
+
+                if (categoriesResponse?.ok) {
+                    const categoriesData = await categoriesResponse.json();
+                    categoriesCache = Array.isArray(categoriesData.categories)
+                        ? categoriesData.categories
+                        : [];
+                } else {
+                    categoriesCache = [];
+                }
+                categoryById = new Map(categoriesCache.map(category => [category.id, category]));
+                buildSearchIndex();
                 
                 populateSidebar();
                 
@@ -487,14 +904,28 @@ const jsonURL = 'https://raw.githubusercontent.com/icon11-community/Folder-Ico/m
 
         function filterIcons(searchTerm) {
             currentSearchTerm = searchTerm;
-            let filteredIcons = iconsCache.filter(icon => {
-                const searchMatch = formatIconName(icon.name).toLowerCase().includes(searchTerm.toLowerCase());
-                const authorMatch = iconBelongsToAuthor(icon, currentAuthorFilter);
-                return !icon.is_history && searchMatch && authorMatch;
-            });
+            let filteredIcons = getFilteredIcons();
             filteredIcons = sortIconsInternal(filteredIcons, currentSortOption);
             currentPage = 0;
             displayIcons(filteredIcons, true);
+        }
+
+        function getFilteredIcons() {
+            const normalizedSearch = currentSearchTerm.trim().toLowerCase();
+            const parsedQuery = parseSearchQuery(currentSearchTerm);
+            searchScoreCache = new Map();
+            return iconsCache.filter(icon => {
+                if (icon.is_history) return false;
+
+                const searchScore = normalizedSearch
+                    ? scoreIconSearch(icon, parsedQuery)
+                    : 0;
+                searchScoreCache.set(icon, searchScore);
+                const searchMatch = !normalizedSearch || searchScore >= 0;
+                const authorMatch = iconBelongsToAuthor(icon, currentAuthorFilter);
+                const categoryMatch = iconBelongsToCategory(icon, currentCategoryFilter);
+                return searchMatch && authorMatch && categoryMatch;
+            });
         }
 
         function sortIcons(sortOption) {
@@ -508,7 +939,14 @@ const jsonURL = 'https://raw.githubusercontent.com/icon11-community/Folder-Ico/m
                 case 'z-a': return icons.sort((a, b) => formatIconName(b.name).localeCompare(formatIconName(a.name)));
                 case 'date-newest': return icons.sort((a, b) => new Date(b.date) - new Date(a.date));
                 case 'date-oldest': return icons.sort((a, b) => new Date(a.date) - new Date(b.date));
-                default: return icons;
+                default:
+                    if (currentSearchTerm.trim()) {
+                        return icons.sort((a, b) =>
+                            (searchScoreCache.get(b) || 0) - (searchScoreCache.get(a) || 0) ||
+                            new Date(b.date) - new Date(a.date)
+                        );
+                    }
+                    return icons;
             }
         }
 
@@ -748,11 +1186,7 @@ const jsonURL = 'https://raw.githubusercontent.com/icon11-community/Folder-Ico/m
         window.addEventListener('scroll', () => {
             const { scrollTop, scrollHeight, clientHeight } = document.documentElement;
             if (scrollTop + clientHeight >= scrollHeight - 48) {
-                let filteredIcons = iconsCache.filter(icon => {
-                    const searchMatch = formatIconName(icon.name).toLowerCase().includes(currentSearchTerm.toLowerCase());
-                    const authorMatch = iconBelongsToAuthor(icon, currentAuthorFilter);
-                    return !icon.is_history && searchMatch && authorMatch;
-                });
+                let filteredIcons = getFilteredIcons();
                 filteredIcons = sortIconsInternal(filteredIcons, currentSortOption);
                 if ((currentPage + 1) * iconsPerPage < filteredIcons.length) {
                     currentPage++;

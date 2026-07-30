@@ -47,7 +47,7 @@
                     <div class="sidebar-section-content" id="authors-content"></div>
                 </div>
 
-                <!-- Accordion 2: Categories (Placeholder) -->
+                <!-- Accordion 2: Categories -->
                 <div class="sidebar-section">
                     <div class="sidebar-section-header" onclick="toggleSidebarSection('categories-content', this)">
                         <div class="sidebar-section-header-left">
@@ -60,11 +60,8 @@
                             <polyline points="6 9 12 15 18 9"></polyline>
                         </svg>
                     </div>
-                    <div class="sidebar-section-content collapsed" id="categories-content">
-                        <div class="sidebar-item" style="opacity: 0.5; cursor: default;">
-                            <span class="sidebar-item-text">Coming soon...</span>
-                        </div>
-                    </div>
+                    <!-- Category hierarchy is injected from metadata/categories.json -->
+                    <div class="sidebar-section-content collapsed" id="categories-content"></div>
                 </div>
 
             </div>

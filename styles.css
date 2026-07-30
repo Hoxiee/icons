@@ -176,6 +176,33 @@
         }
         .sidebar-section-content.collapsed { display: none; }
 
+        .category-item {
+            padding-left: calc(12px + var(--category-indent, 0px));
+        }
+        .category-item.category-parent .sidebar-item-text {
+            font-weight: 600;
+        }
+        .category-item-meta {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .category-expand-indicator {
+            color: var(--secondary-text-color);
+            font-size: 18px;
+            line-height: 1;
+            transform: rotate(0deg);
+            transition: transform 0.18s ease;
+        }
+        .category-item.expanded .category-expand-indicator {
+            transform: rotate(90deg);
+        }
+        .category-item[data-category-depth="2"],
+        .category-item[data-category-depth="3"] {
+            color: var(--secondary-text-color);
+        }
+
         /* --- MAIN CONTENT & STICKY HEADER --- */
         .main-content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
